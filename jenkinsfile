@@ -1,0 +1,94 @@
+pipeline {
+
+    agent any
+
+    environment {
+        DOCKER_USER    = "priya7116"
+        BACKEND_IMAGE  = "${DOCKER_USER}/student-task-backend"
+        FRONTEND_IMAGE = "${DOCKER_USER}/student-task-frontend"
+    }
+
+    stages {
+
+        stage("Checkout") {
+            steps {
+                checkout scm
+                script {
+                    env.IMAGE_TAG = "v1.0.${env.BUILD_NUMBER.toInteger() - 1}"
+                }
+            }
+        }
+
+        stage("Build Backend") {
+            steps {
+                sh "docker build -t ${BACKEND_IMAGE}:${IMAGE_TAG} backend"
+            }
+        }
+
+        stage("Build Frontend") {
+            steps {
+                sh "docker build -t ${FRONTEND_IMAGE}:${IMAGE_TAG} frontend"
+            }
+        }
+
+        stage("Push Images") {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: "dockerhub-cred",
+                        usernameVariable: "DOCKER_USERNAME",
+                        passwordVariable: "DOCKER_PASSWORD"
+                    )
+                ]) {
+                    sh '''
+                        echo "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin
+                        docker push "${BACKEND_IMAGE}:${IMAGE_TAG}"
+                        docker push "${FRONTEND_IMAGE}:${IMAGE_TAG}"
+                    '''
+                }
+            }
+        }
+
+        stage("Update K8s Manifests") {
+            steps {
+                sh '''
+                    sed -i "s|${BACKEND_IMAGE}:[^\\"'[:space:]]*|${BACKEND_IMAGE}:${IMAGE_TAG}|g" k8s/backend-deployment.yaml
+                    sed -i "s|${FRONTEND_IMAGE}:[^\\"'[:space:]]*|${FRONTEND_IMAGE}:${IMAGE_TAG}|g" k8s/frontend-deployment.yaml
+                '''
+            }
+        }
+
+        stage("Commit & Push Manifests") {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: "github-cred",
+                        usernameVariable: "GIT_USER",
+                        passwordVariable: "GIT_TOKEN"
+                    )
+                ]) {
+                    sh '''
+                        git config user.name "jenkins-ci"
+                        git config user.email "jenkins@local"
+                        git add k8s/backend-deployment.yaml k8s/frontend-deployment.yaml
+                        git diff --cached --quiet || git commit -m "chore: bump image tag to ${IMAGE_TAG} [skip ci]"
+                        REPO_URL=$(git config --get remote.origin.url | sed "s|https://|https://${GIT_USER}:${GIT_TOKEN}@|")
+                        git push "$REPO_URL" HEAD:main
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh "docker logout || true"
+        }
+        success {
+            echo "Images built, pushed, and K8s manifests updated to ${IMAGE_TAG}!"
+        }
+        failure {
+            echo "Pipeline failed!"
+        }
+    }
+}

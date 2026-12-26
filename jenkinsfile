@@ -3,7 +3,7 @@ pipeline {
     agent any
 
     environment {
-        DOCKER_USER    = "priya7116"
+        DOCKER_USER    = "vaishnavisuryawanshi"
         BACKEND_IMAGE  = "${DOCKER_USER}/student-task-backend"
         FRONTEND_IMAGE = "${DOCKER_USER}/student-task-frontend"
     }
